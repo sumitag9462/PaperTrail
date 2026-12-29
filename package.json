@@ -7,12 +7,12 @@
     "node": ">=22.14.0"
   },
   "scripts": {
-    "postinstall": "prisma generate",
+    "postinstall": "node scripts/generate.cjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "start": "npm run build && tsx server/main.ts",
-    "test": "npm run typecheck && tsx --test tests/*.test.ts",
-    "record": "tsx scripts/record.ts"
+    "test": "npm run typecheck && tsx --test tests/rules.test.ts tests/api.test.ts",
+    "record": "npm run build && playwright install chromium && tsx scripts/record.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.0",

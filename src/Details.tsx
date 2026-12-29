@@ -1,3 +1,4 @@
+import React from "react";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, History, Pause, Play, X } from "lucide-react";
 import { nextStage, serviceName, stageName, type HistoryEntry, type Row } from "../shared/rules";
@@ -97,7 +98,8 @@ export function Details({ row, onClose, onSaved, refresh }: Props) {
             <ol>{history.map(item => <li key={item.id}>
               <strong>{stageName[item.before]} → {stageName[item.after]}</strong>
               {item.reason && <p>{item.reason}</p>}
-              <small>{item.actor} · {date(item.workDate)} · {item.at.slice(11,19)} UTC</small>
+              <small>Work date {date(item.workDate)}</small>
+              <small>{item.actor} · {new Date(item.at).toUTCString()}</small>
             </li>)}</ol> : <p>No changes since import.</p>}
       </section>
     </div>

@@ -1,3 +1,4 @@
+import React from "react";
 import { useState, type FormEvent } from "react";
 import { ArrowRight, FileCheck2, LockKeyhole } from "lucide-react";
 import type { CustomerView } from "../shared/rules";

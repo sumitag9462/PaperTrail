@@ -1,3 +1,4 @@
+import React from "react";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight,
@@ -126,7 +127,7 @@ function Operations() {
       </>}
     </main>
     {selectedRow && <Details key={selected} row={selectedRow} onClose={() => select("")} refresh={refresh}
-      onSaved={async message => { select(""); setNotice(message); await refresh(); }}/>}
+      onSaved={async message => { await refresh(); select(""); setNotice(message); }}/>}
   </>;
 }
 

@@ -16,8 +16,9 @@ export async function desk(db: PrismaClient): Promise<Desk> {
     group.push(order.reference);
     groups.set(key(order), group);
   }
-  const orders = all.map(({ email, ...order }) => {
-    const similar = groups.get(key({ email, ...order }))!.filter(ref => ref !== order.reference);
+  const orders = all.map(row => {
+    const { email, ...order } = row;
+    const similar = (groups.get(key(row)) ?? []).filter(ref => ref !== order.reference);
     return { ...describe(order), similar };
   });
   return { orders, today: TODAY, queue: morningQueue(orders) };

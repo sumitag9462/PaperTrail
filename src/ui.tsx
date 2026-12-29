@@ -1,3 +1,4 @@
+import React from "react";
 import { AlertCircle, Clock3, CheckCircle2, CircleDot } from "lucide-react";
 import type { Row } from "../shared/rules";
 import { stageName } from "../shared/rules";
