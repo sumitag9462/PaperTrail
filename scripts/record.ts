@@ -13,7 +13,7 @@ const server = createApp(db, true).listen(0, "127.0.0.1");
 await once(server, "listening");
 const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
 const browser = await chromium.launch();
-const size = { width: 1440, height: 1000 };
+const size = { width: 1440, height: 1200 };
 mkdirSync("tests-output", { recursive: true });
 const context = await browser.newContext({
   viewport: size,
@@ -72,7 +72,7 @@ try {
   await button("Put on hold").click();
   await expect(button("Confirm hold")).toBeDisabled();
   await caption("A new hold requires a name and a reason. The server checks both and remembers the stage being paused.");
-  await page.getByLabel("Hold reason").fill("Waiting for a clearer scan");
+  await page.getByLabel("Hold reason", { exact: true }).fill("Waiting for a clearer scan");
   await button("Confirm hold").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await open("PT-1002");
