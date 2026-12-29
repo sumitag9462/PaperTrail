@@ -4,10 +4,10 @@ A small operations desk and customer order tracker. React and TypeScript drive t
 
 ## Run locally
 
-Use Node.js 22.14 or later in the 22.x line, npm and an internet connection for installation. From the repository root, after cloning, run these three commands.
+Use Node.js 22.14+ or 24 LTS, npm and an internet connection for installation. The project was tested with Node.js 24.22.3. From the repository root, after cloning, run these three commands.
 
 ```sh
-npm install
+npm ci
 npm test
 npm start
 ```
@@ -35,20 +35,24 @@ A case waiting on an outside office could take a slot every morning even when th
 
 ## Prisma learning exercise
 
-Prisma is the selected learning tool. The applicant’s prior use and personal learning time have not been confirmed. The implementation follows the [Prisma transaction guide](https://www.prisma.io/docs/orm/prisma-client/queries/transactions) and the [SQLite connector reference](https://www.prisma.io/docs/orm/overview/databases/sqlite). Start with [the schema](prisma/schema.prisma), then trace [changeOrder](server/orders.ts).
+The learning exercise uses Prisma to model the relationship between an order and its history. The relevant references are the [Prisma transaction guide](https://www.prisma.io/docs/orm/prisma-client/queries/transactions) and the [SQLite connector reference](https://www.prisma.io/docs/orm/overview/databases/sqlite). Start with [the schema](prisma/schema.prisma), then trace [changeOrder](server/orders.ts).
 
 A subtle point is the difference between atomicity and freshness. A transaction prevents half a change from being saved. It cannot tell that the user clicked a button in an old tab. That needs a version from the page. Even a hold followed by a resume leaves the same stage with a new version.
 
 To see it, open PT-1002 in two tabs. Hold it in one, then resume. Try the old button in the second tab. It should get a conflict, refresh and leave exactly two events. In [the API test](tests/api.test.ts), a temporary SQLite trigger fails an audit insert to check that the stage update rolls back too.
 
-## Checks, AI use and remaining work
+## AI use, checks and remaining work
 
-Codex generated the application, fixtures from the supplied records, tests, documentation and Playwright walkthrough. It ran the logic of the eight rule tests in a standalone JavaScript runtime, cross-checked 9,855 deadline calculations and exercised 14 service assertions with an in-memory stand-in. The initial drawer showed the simulated date next to the real clock time as though they were one timestamp. The updated drawer labels the work date and displays the actual audit time separately.
+Codex wrote the TypeScript application, automated tests, documentation and Playwright walkthrough from the brief. It verified all 12 records against the supplied JSON. The first version assumed Prisma would create a missing SQLite file. The integration test failed on a clean install. Opening the file in append mode before applying the schema fixed the error without truncating existing data.
 
-The Cloud terminal was unavailable during preparation. The TypeScript build, real Prisma and HTTP integration tests, UI and video recording still require an end-to-end run. No dependency lockfile was generated. Commit the npm lockfile after a successful installation. Before external deployment, add staff authentication and authorization, customer verification and rate limits, and schema migrations. Keep the staff listener private.
+The production build and all nine tests passed. The HTTP test uses a real temporary SQLite database, including the rollback check. Separate Chromium checks covered combined filters, ranking, hold and resume, stale edits across tabs, customer privacy and layout at widths from 320 to 1440 pixels.
 
-About 15 minutes of AI-assisted generation and checks went into this draft. The applicant’s own time, testing, tool experience and changes are unconfirmed. Replace this note with personal observations before submitting.
+This local demo uses typed staff names. Before deployment, add staff authentication and authorization, customer verification and rate limits, and schema migrations. Keep the staff listener private.
+
+The AI-assisted implementation and verification took roughly 20 minutes of active work. The applicant’s own practice, prior Prisma experience and time are not included in that estimate.
 
 ## Walkthrough
 
-[The recording outline](WALKTHROUGH.md) covers the app and the transaction in about three and a half minutes. The optional command `npm run record` installs Playwright Chromium, builds the app, opens a disposable database, checks the visible steps and saves a silent, captioned `papertrail-walkthrough.webm` if those steps pass. On Linux, Chromium also needs its system libraries. The script leaves the normal desk database alone.
+The delivery ZIP includes a silent 3 minute 18 second MP4 made from 18 captioned browser captures, plus a Git bundle containing the development history. The [walkthrough outline](WALKTHROUGH.md) covers the operations desk, the customer experience and the transaction in [server/orders.ts](server/orders.ts).
+
+To make a fresh recording, run `npm run record`. It builds the app, installs Playwright Chromium, opens a disposable database, checks the visible steps and saves a captioned `papertrail-walkthrough.webm`. Linux also needs Chromium’s system libraries. The script leaves the normal desk database alone.
