@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.db
+*.db-*
+tests-output/
+.env*
+*.webm
+*.mp4
+.DS_Store

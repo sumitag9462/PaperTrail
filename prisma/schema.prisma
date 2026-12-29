@@ -1,0 +1,38 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// These are local calendar dates, deliberately stored as YYYY-MM-DD.
+model Order {
+  reference    String   @id
+  customerName String
+  email        String
+  service      String
+  receivedOn   String
+  stage        String
+  stageSince   String
+  neededBy     String?
+  heldFrom     String?
+  holdReason   String?
+  version      Int      @default(0)
+  history      Change[]
+}
+
+model Change {
+  id        Int      @id @default(autoincrement())
+  reference String
+  order     Order    @relation(fields: [reference], references: [reference])
+  before    String
+  after     String
+  reason    String?
+  actor     String
+  at        DateTime @default(now())
+  workDate  String
+
+  @@index([reference, id])
+}

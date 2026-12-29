@@ -1,0 +1,35 @@
+{
+  "name": "papertrail-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "postinstall": "prisma generate",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "start": "npm run build && tsx server/main.ts",
+    "test": "npm run typecheck && tsx --test tests/*.test.ts",
+    "record": "tsx scripts/record.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.0",
+    "express": "5.1.0",
+    "lucide-react": "0.468.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.3",
+    "@types/node": "22.15.30",
+    "@types/react": "18.3.23",
+    "@types/react-dom": "18.3.7",
+    "@playwright/test": "1.56.1",
+    "prisma": "6.19.0",
+    "tsx": "4.20.3",
+    "typescript": "5.8.3",
+    "vite": "6.4.1"
+  }
+}
