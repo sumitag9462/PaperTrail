@@ -7,32 +7,41 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// These are local calendar dates, deliberately stored as YYYY-MM-DD.
+// Business dates (receivedOn, stageSince, neededBy, workDate) are deliberately
+// stored as canonical ISO calendar strings (YYYY-MM-DD) to prevent timezone shifts.
+// Technical timestamps (createdAt, updatedAt, at) record actual UTC execution time.
 model Order {
   reference    String   @id
   customerName String
-  email        String
+  email        String // Normalized lowercase/trimmed for lookup; intentionally NOT unique (PT-1007/PT-1008).
   service      String
   receivedOn   String
   stage        String
   stageSince   String
   neededBy     String?
   heldFrom     String?
-  holdReason   String?
+  holdReason   String? // Nullable to preserve legacy imported hold PT-1009; new holds strictly require a reason in domain logic.
   version      Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
   history      Change[]
+
+  @@index([stage])
 }
 
 model Change {
-  id        Int      @id @default(autoincrement())
-  reference String
-  order     Order    @relation(fields: [reference], references: [reference])
-  before    String
-  after     String
-  reason    String?
-  actor     String
-  at        DateTime @default(now())
-  workDate  String
+  id           Int      @id @default(autoincrement())
+  reference    String
+  order        Order    @relation(fields: [reference], references: [reference], onDelete: Restrict)
+  action       String // advance | hold | resume
+  before       String
+  after        String
+  reason       String?
+  actor        String
+  orderVersion Int // Resulting Order.version after this atomic change.
+  at           DateTime @default(now())
+  workDate     String // Simulated business date (APP_TODAY) when the change occurred.
 
+  @@unique([reference, orderVersion])
   @@index([reference, id])
 }

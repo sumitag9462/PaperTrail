@@ -1,30 +1,70 @@
 import { PrismaClient } from "@prisma/client";
 import { execFileSync } from "node:child_process";
-import { closeSync, openSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import type { Order } from "../shared/rules";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { normalizeEmail } from "../shared/rules";
+import { REPO_ROOT, toSqliteUrl } from "./config";
+import { DEFAULT_SEED_FILE, seedOrdersFromFile, type SeedSummary } from "./seed";
 
-export function normalizeEmail(value: string) {
-  return value.trim().toLowerCase();
-}
+export { normalizeEmail };
 
-// Tests and the recording use separate, temporary databases.
-export async function openDatabase(filename: string) {
+export type OpenDatabaseOptions = {
+  seed?: boolean;
+  seedFile?: string;
+};
+
+export function applyMigrations(filename: string): string {
+  const absFile = resolve(filename);
+  mkdirSync(dirname(absFile), { recursive: true });
   // Some SQLite schema-engine builds require an existing file on first run.
   // Opening in append mode creates it without truncating an existing database.
-  closeSync(openSync(filename, "a", 0o600));
-  const url = "file:" + resolve(filename).replaceAll("\\", "/");
-  execFileSync(process.execPath, [
-    resolve("node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"
-  ], { env: { ...process.env, DATABASE_URL: url }, stdio: "inherit" });
-
-  const db = new PrismaClient({ datasourceUrl: url });
-  if (await db.order.count() === 0) {
-    const rows: (Omit<Order, "version"> & { email: string })[] =
-      JSON.parse(readFileSync("orders.json", "utf8"));
-    await db.order.createMany({
-      data: rows.map(row => ({ ...row, email: normalizeEmail(row.email) }))
+  closeSync(openSync(absFile, "a", 0o600));
+  const url = toSqliteUrl(absFile);
+  try {
+    execFileSync(
+      process.execPath,
+      [resolve(REPO_ROOT, "node_modules/prisma/build/index.js"), "migrate", "deploy"],
+      {
+        cwd: REPO_ROOT,
+        env: { ...process.env, DATABASE_URL: url },
+        stdio: "pipe"
+      }
+    );
+  } catch (error) {
+    const stderr =
+      error && typeof error === "object" && "stderr" in error
+        ? String((error as { stderr: unknown }).stderr)
+        : "";
+    throw new Error(`Database migration failed.${stderr ? "\n" + stderr.trim() : ""}`, {
+      cause: error
     });
   }
-  return db;
+  return url;
+}
+
+export async function openDatabase(
+  filename: string,
+  options: OpenDatabaseOptions = {}
+): Promise<PrismaClient & { seedSummary?: SeedSummary }> {
+  const url = applyMigrations(filename);
+  const db = new PrismaClient({ datasourceUrl: url }) as PrismaClient & {
+    seedSummary?: SeedSummary;
+  };
+  try {
+    // Give concurrent cross-process SQLite writers a bounded window before surfacing busy errors.
+    // Keep default DELETE journal mode for clean single-file portability and multi-client reliability.
+    await db.$queryRawUnsafe("PRAGMA busy_timeout = 5000;");
+    await db.$executeRawUnsafe("PRAGMA foreign_keys = ON;");
+    if (options.seed !== false) {
+      const summary = await seedOrdersFromFile(
+        db,
+        options.seedFile ?? DEFAULT_SEED_FILE
+      );
+      db.seedSummary = summary;
+    }
+    return db;
+  } catch (error) {
+    await db.$disconnect();
+    throw error;
+  }
 }
