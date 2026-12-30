@@ -8,7 +8,7 @@ Show the 12 references on 11 January. Filter to **Late**, then **On hold** in th
 
 ## 0:55–1:28 · Pick the first ten
 
-Open the morning queue. Explain the earlier-date rule using PT-1011 and PT-1006. Point out the suggested follow-up on PT-1009. Give one downside of including externally blocked work.
+Open **Today’s Focus**. Explain the earlier-date rule using PT-1011 and PT-1006. Point out the suggested follow-up on PT-1009. Give one downside of including externally blocked work.
 
 ## 1:28–2:01 · Change an order
 
@@ -20,4 +20,4 @@ Enter PT-1004 with a wrong email. Retry with lucas.pereira@example.com. The resu
 
 ## 2:34–3:18 · Show one code path
 
-Open `server/orders.ts` at `changeOrder`. Explain what happens if another tab changed an order and what happens if an audit insert fails. Point out the version predicate and the single transaction. End on the queue and the question about how many follow-ups to take on each day.
+Open `server/orders.ts` at `executeOrderAction`. Explain what happens if another tab changed an order and what happens if an audit insert fails. Point out the version predicate and the single transaction. End on Today’s Focus and the question about how many follow-ups to take on each day.
