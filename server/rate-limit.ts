@@ -9,14 +9,33 @@ export type RateLimitDecision = {
   retryAfterSeconds: number;
 };
 
+export type RateLimiterMode = "memory" | "redis" | "memory-fallback";
+
+export interface RateLimiter {
+  check(key: string): Promise<RateLimitDecision>;
+  close?(): Promise<void>;
+  getMode?(): RateLimiterMode;
+  isHealthy?(): boolean;
+}
+
+export class RateLimiterUnavailableError extends Error {
+  readonly code = "SERVICE_UNAVAILABLE";
+  constructor(message = "Order tracking is temporarily unavailable.") {
+    super(message);
+    this.name = "RateLimiterUnavailableError";
+  }
+}
+
 type Bucket = {
   count: number;
   resetAt: number;
 };
 
-// In-memory fixed-window limiter suitable for single-process local evaluation.
-// Multi-instance production hosting requires a shared store (e.g. Redis).
-export function createRateLimiter(options: RateLimitOptions) {
+// In-memory fixed-window limiter used by default for single-process local evaluation
+// and as the graceful fallback when optional Redis is temporarily unavailable.
+export function createRateLimiter(
+  options: RateLimitOptions
+): RateLimiter & { reset(): void } {
   const max = options.max;
   const windowMs = options.windowMs;
   const now = options.now ?? Date.now;
@@ -30,7 +49,7 @@ export function createRateLimiter(options: RateLimitOptions) {
   }
 
   return {
-    check(key: string): RateLimitDecision {
+    async check(key: string): Promise<RateLimitDecision> {
       const ts = now();
       pruneExpired(ts);
       const current = buckets.get(key);
@@ -50,6 +69,12 @@ export function createRateLimiter(options: RateLimitOptions) {
     },
     reset() {
       buckets.clear();
+    },
+    getMode(): RateLimiterMode {
+      return "memory";
+    },
+    isHealthy(): boolean {
+      return true;
     }
   };
 }

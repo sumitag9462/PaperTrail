@@ -501,6 +501,156 @@ async function main() {
     assert.notEqual(activeTag, "BODY", "Focus dropped to BODY after row filtered out");
     await fCtx.close();
 
+    // 11. Search input caps at 80 chars, single accessible clear button (PT-VIS-001),
+    // deterministic refresh coordination across fast/slow & partial failure (PT-CODE-002),
+    // and 200 OK non-JSON shows clean message instead of raw TypeError (AUTO-FE-001/002/003).
+    const regCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const regP = await regCtx.newPage();
+    const prioResolvers: Array<() => void> = [];
+    let holdPrio = false;
+    const orderResolvers: Array<() => void> = [];
+    let holdOrders = false;
+    let failPrioOnce = false;
+    await regP.route("**/api/orders/priorities", async (route) => {
+      if (failPrioOnce) {
+        failPrioOnce = false;
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: {
+              code: "INTERNAL_ERROR",
+              message: "Simulated priorities failure.",
+              requestId: "req-e2e-prio"
+            }
+          })
+        });
+        return;
+      }
+      if (holdPrio) {
+        await new Promise<void>((res) => {
+          prioResolvers.push(res);
+        });
+      }
+      await route.continue();
+    });
+    await regP.route("**/api/orders?*", async (route) => {
+      if (holdOrders) {
+        await new Promise<void>((res) => {
+          orderResolvers.push(res);
+        });
+      }
+      await route.continue();
+    });
+    await regP.goto(opsUrl, { waitUntil: "networkidle" });
+    await regP.locator("tbody tr").first().waitFor();
+    // PT-UX-001: 95-char paste capped at 80; no error panel; clear restores 12 rows.
+    await regP.getByLabel("Search orders").fill("A".repeat(95));
+    assert.equal((await regP.getByLabel("Search orders").inputValue()).length, 80);
+    await regP.waitForTimeout(350);
+    assert.equal(
+      await regP.getByRole("heading", { name: "Unable to load orders" }).count(),
+      0
+    );
+    // PT-VIS-001: Native WebKit/Chromium search cancel button hidden via stylesheet, single custom Clear search button accessible.
+    const cancelRuleFound = await regP.evaluate(() =>
+      [...document.styleSheets].some((sheet) => {
+        try {
+          return [...sheet.cssRules].some(
+            (rule) =>
+              rule.cssText.includes("search-cancel-button") &&
+              rule.cssText.includes("display: none")
+          );
+        } catch {
+          return false;
+        }
+      })
+    );
+    assert.equal(
+      cancelRuleFound,
+      true,
+      "Missing ::-webkit-search-cancel-button hide rule"
+    );
+    assert.equal(await regP.locator(".clear-search").count(), 1);
+    await regP.getByRole("button", { name: "Clear search" }).focus();
+    await regP.keyboard.press("Enter");
+    await regP.locator("tbody tr").first().waitFor();
+    assert.equal((await regP.getByLabel("Search orders").inputValue()).length, 0);
+
+    // PT-CODE-002 Scenario 1: orders fast, priorities held -> Refresh stays disabled until released.
+    holdPrio = true;
+    await regP.getByRole("button", { name: "Refresh orders" }).click();
+    await regP.waitForFunction(() => {
+      const b = document.querySelector(
+        'button[aria-label="Refresh orders"]'
+      ) as HTMLButtonElement | null;
+      return !!b && b.disabled;
+    });
+    await regP.waitForTimeout(80);
+    assert.equal(
+      await regP.getByRole("button", { name: "Refresh orders" }).isDisabled(),
+      true,
+      "Refresh re-enabled while priorities still pending"
+    );
+    holdPrio = false;
+    while (prioResolvers.length > 0) prioResolvers.shift()?.();
+    await regP.waitForFunction(() => {
+      const b = document.querySelector(
+        'button[aria-label="Refresh orders"]'
+      ) as HTMLButtonElement | null;
+      return !!b && !b.disabled;
+    });
+
+    // PT-CODE-002 Scenario 2: priorities fast, orders held -> Refresh stays disabled until orders released.
+    holdOrders = true;
+    await regP.getByRole("button", { name: "Refresh orders" }).click();
+    await regP.waitForFunction(() => {
+      const b = document.querySelector(
+        'button[aria-label="Refresh orders"]'
+      ) as HTMLButtonElement | null;
+      return !!b && b.disabled;
+    });
+    await regP.waitForTimeout(80);
+    assert.equal(
+      await regP.getByRole("button", { name: "Refresh orders" }).isDisabled(),
+      true,
+      "Refresh re-enabled while orders still pending"
+    );
+    holdOrders = false;
+    while (orderResolvers.length > 0) orderResolvers.shift()?.();
+    await regP.waitForFunction(() => {
+      const b = document.querySelector(
+        'button[aria-label="Refresh orders"]'
+      ) as HTMLButtonElement | null;
+      return !!b && !b.disabled;
+    });
+
+    // PT-CODE-002 Scenario 3: priorities fails 500 while orders succeeds -> ops table remains visible & spinner clears.
+    failPrioOnce = true;
+    await regP.getByRole("button", { name: "Refresh orders" }).click();
+    await regP.waitForFunction(() => {
+      const b = document.querySelector(
+        'button[aria-label="Refresh orders"]'
+      ) as HTMLButtonElement | null;
+      return !!b && !b.disabled;
+    });
+    assert.equal(await regP.locator("tbody tr").count(), 12);
+
+    // AUTO-FE-003: 200 OK non-JSON shows clean message instead of raw TypeError.
+    await regP.route("**/api/orders?*", (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<html>unexpected proxy body</html>"
+      })
+    );
+    await regP.goto(opsUrl, { waitUntil: "networkidle" });
+    await regP.getByRole("heading", { name: "Unable to load orders" }).waitFor();
+    const errPanelMsg = (await regP.locator(".error-panel").textContent()) ?? "";
+    assert.equal(errPanelMsg.includes("Unexpected response"), true, errPanelMsg);
+    assert.equal(errPanelMsg.includes("Cannot read properties"), false, errPanelMsg);
+    await regCtx.close();
+
     assert.equal(pageErrors.length, 0, pageErrors.join("; "));
     assert.equal(consoleErrors.length, 0, consoleErrors.join("; "));
     console.log(

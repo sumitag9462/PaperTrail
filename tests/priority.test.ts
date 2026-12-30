@@ -125,6 +125,10 @@ test("Group B & C: original 12-order ranking matches independent expectation and
   assert.ok(ranked[6]?.warnings.includes("CUSTOMER_DEADLINE_EARLIER"));
   assert.equal(ranked[8]?.deadlineBasis, "CUSTOMER_REQUEST"); // PT-1011
   assert.equal(ranked[9]?.deadlineBasis, "SERVICE_TARGET"); // PT-1006
+  // Untied effective deadlines must not emit a tieBreakNote (MUT-16 regression).
+  assert.equal(ranked[0]?.tieBreakNote, null); // PT-1009 (unique 2027-01-06)
+  assert.equal(ranked[1]?.tieBreakNote, null); // PT-1001 (unique 2027-01-07)
+  assert.ok(ranked[2]?.tieBreakNote?.includes("In stage since")); // PT-1012 tied with PT-1010
 
   // Capacity & invalid capacity handling.
   assert.equal(rankOpenOrders(withSimilar, DEFAULT_TODAY, 0).length, 0);

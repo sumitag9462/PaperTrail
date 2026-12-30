@@ -100,6 +100,178 @@ test("Group F: migrations, idempotent seeding, constraints, and persistence acro
       }
     })
   );
+
+  // PT-DATA-001: SQLite date CHECK constraints reject non-ISO/out-of-range dates while allowing valid leap days & NULL neededBy.
+  for (const [col, badVal] of [
+    ["receivedOn", "not-a-date"],
+    ["receivedOn", "01-11-2027"],
+    ["receivedOn", "2027-13-01"],
+    ["receivedOn", "2027-01-32"],
+    ["stageSince", "bad-stage-date"],
+    ["neededBy", "2027-00-10"]
+  ] as const) {
+    const rec = {
+      reference: "PT-DATE-BAD",
+      customerName: "Bad Date",
+      email: "bad@example.com",
+      service: "APOSTILLE",
+      receivedOn: col === "receivedOn" ? badVal : "2027-01-01",
+      stage: "RECEIVED",
+      stageSince: col === "stageSince" ? badVal : "2027-01-01",
+      neededBy: col === "neededBy" ? badVal : null
+    };
+    await assert.rejects(
+      () => db2.order.create({ data: rec }),
+      `Expected SQLite CHECK rejection for ${col}=${badVal}`
+    );
+  }
+  await assert.rejects(() =>
+    db2.change.create({
+      data: {
+        reference: "PT-1002",
+        action: "advance",
+        before: "SUBMITTED",
+        after: "ISSUED",
+        actor: "BadDate",
+        orderVersion: 4,
+        workDate: "2027-99-01"
+      }
+    })
+  );
+  // Valid leap day (2028-02-29) and NULL neededBy are accepted; delete immediately afterward.
+  await db2.order.create({
+    data: {
+      reference: "PT-LEAP-TMP",
+      customerName: "Leap Check",
+      email: "leap@example.com",
+      service: "FINGERPRINT",
+      receivedOn: "2028-02-29",
+      stage: "RECEIVED",
+      stageSince: "2028-02-29",
+      neededBy: null
+    }
+  });
+  await db2.order.delete({ where: { reference: "PT-LEAP-TMP" } });
+});
+
+test("forward migration 20261230120000_date_format_checks preserves legacy data and fails safely on bad dates", async (t) => {
+  const { PrismaClient } = await import("@prisma/client");
+  const { dir, file } = makeTempDb();
+  const badFile = join(dir, "bad.db");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const initSql = readFileSync(
+    resolve("prisma/migrations/20261229183445_init/migration.sql"),
+    "utf8"
+  );
+  const upgradeSql = readFileSync(
+    resolve("prisma/migrations/20261230120000_date_format_checks/migration.sql"),
+    "utf8"
+  );
+
+  // Use sqlite3 CLI or raw Prisma statements to apply ONLY the old migration first.
+  const applyStatements = async (
+    client: InstanceType<typeof PrismaClient>,
+    sql: string
+  ) => {
+    const clean = sql
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("--"))
+      .join("\n");
+    for (const stmt of clean.split(";")) {
+      const s = stmt.trim();
+      if (s) await client.$executeRawUnsafe(s);
+    }
+  };
+
+  // 1. Valid populated old-schema DB (all 12 orders + mutated PT-1002 + Change row).
+  const oldDb = new PrismaClient({ datasourceUrl: `file:${file}` });
+  try {
+    await applyStatements(oldDb, initSql);
+    await seedOrders(oldDb, JSON.parse(readFileSync("orders.json", "utf8")));
+    await advanceOrder(oldDb, "PT-1002", "MigQA", 0, "2027-01-11");
+    await oldDb.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("PRAGMA defer_foreign_keys = ON");
+      const clean = upgradeSql
+        .split("\n")
+        .filter(
+          (line) =>
+            !line.trim().startsWith("--") &&
+            !line.trim().toUpperCase().startsWith("PRAGMA ")
+        )
+        .join("\n");
+      for (const stmt of clean.split(";")) {
+        const s = stmt.trim();
+        if (s) await tx.$executeRawUnsafe(s);
+      }
+    });
+    assert.equal(await oldDb.order.count(), 12);
+    const pt1009 = await oldDb.order.findUniqueOrThrow({
+      where: { reference: "PT-1009" }
+    });
+    assert.equal(pt1009.stage, "ON_HOLD");
+    assert.equal(pt1009.heldFrom, "DOCS_CHECKED");
+    assert.equal(pt1009.holdReason, null);
+    const pt1003 = await oldDb.order.findUniqueOrThrow({
+      where: { reference: "PT-1003" }
+    });
+    assert.equal(pt1003.email, "mei.tanaka@example.com");
+    const pt1002 = await oldDb.order.findUniqueOrThrow({
+      where: { reference: "PT-1002" }
+    });
+    assert.equal(pt1002.stage, "SUBMITTED");
+    assert.equal(pt1002.version, 1);
+    const hist = await oldDb.change.findMany({ where: { reference: "PT-1002" } });
+    assert.equal(hist.length, 1);
+    // Confirm AUTOINCREMENT sequence continues cleanly and FKs + integrity pass.
+    await advanceOrder(oldDb, "PT-1002", "MigQA", 1, "2027-01-11");
+    assert.equal((await getOrderHistory(oldDb, "PT-1002")).length, 2);
+    const integrity = await oldDb.$queryRawUnsafe<Array<{ integrity_check: string }>>(
+      "PRAGMA integrity_check;"
+    );
+    assert.equal(integrity[0]?.integrity_check, "ok");
+    const fkCheck = await oldDb.$queryRawUnsafe<Array<Record<string, unknown>>>(
+      "PRAGMA foreign_key_check;"
+    );
+    assert.equal(fkCheck.length, 0);
+  } finally {
+    await oldDb.$disconnect();
+  }
+
+  // 2. Old-schema DB with an invalid legacy date fails atomically without losing rows.
+  const badDb = new PrismaClient({ datasourceUrl: `file:${badFile}` });
+  try {
+    await applyStatements(badDb, initSql);
+    await badDb.$executeRawUnsafe(
+      `INSERT INTO "Order" ("reference","customerName","email","service","receivedOn","stage","stageSince","updatedAt")
+       VALUES ('PT-LEGACY-BAD','Legacy','leg@example.com','APOSTILLE','not-a-date','RECEIVED','2027-01-01',CURRENT_TIMESTAMP)`
+    );
+    await assert.rejects(() =>
+      badDb.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("PRAGMA defer_foreign_keys = ON");
+        const clean = upgradeSql
+          .split("\n")
+          .filter(
+            (line) =>
+              !line.trim().startsWith("--") &&
+              !line.trim().toUpperCase().startsWith("PRAGMA ")
+          )
+          .join("\n");
+        for (const stmt of clean.split(";")) {
+          const s = stmt.trim();
+          if (s) await tx.$executeRawUnsafe(s);
+        }
+      })
+    );
+    assert.equal(await badDb.order.count(), 1);
+    assert.equal(
+      (await badDb.order.findUniqueOrThrow({ where: { reference: "PT-LEGACY-BAD" } }))
+        .receivedOn,
+      "not-a-date"
+    );
+  } finally {
+    await badDb.$disconnect();
+  }
 });
 
 test("seed validation rejects duplicate refs or invalid rows without partial writes", async (t) => {
@@ -117,6 +289,21 @@ test("seed validation rejects duplicate refs or invalid rows without partial wri
   const badStageBatch = [raw[0], { ...raw[1], stage: "BOGUS" }];
   await assert.rejects(() => seedOrders(db, badStageBatch), SeedImportError);
   assert.equal(await db.order.count(), 0);
+
+  // Disallowed control characters in reference, customerName, or holdReason are rejected.
+  const ctrlBatch = validateSeedBatch([
+    { ...raw[0], reference: "PT-9100\u0000" },
+    { ...raw[0], reference: "PT-9101", customerName: "Bad\u0000Name" },
+    {
+      ...raw[0],
+      reference: "PT-9102",
+      stage: "ON_HOLD",
+      heldFrom: "RECEIVED",
+      holdReason: "Bad\u0000Reason"
+    }
+  ]);
+  assert.equal(ctrlBatch.validated, 0);
+  assert.equal(ctrlBatch.rejected.length, 3);
 
   // neededBy earlier than receivedOn emits a non-blocking warning instead of silent pass.
   const neededEarlyBatch = validateSeedBatch([

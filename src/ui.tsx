@@ -19,7 +19,8 @@ import {
   type PriorityResponse,
   type RiskStatus,
   type Row,
-  type ServiceCode
+  type ServiceCode,
+  type SortField
 } from "../shared/rules";
 
 export class ApiClientError extends Error {
@@ -103,6 +104,13 @@ export async function api<T>(
       retryAfterSeconds
     );
   }
+  if (res.ok && (data === undefined || data === null)) {
+    throw new ApiClientError(
+      "Unexpected response from the server. Please try again.",
+      res.status,
+      "INVALID_RESPONSE"
+    );
+  }
   return data as T;
 }
 
@@ -111,7 +119,7 @@ export type OrderQueryParams = {
   risk?: RiskStatus | "";
   service?: ServiceCode | "";
   search?: string;
-  sortBy?: "due" | "reference" | "customerName" | "receivedOn" | "neededBy";
+  sortBy?: SortField;
   sortOrder?: "asc" | "desc";
   page?: number;
   pageSize?: number;
@@ -237,7 +245,7 @@ export function urgencyDetail(row: Row): string {
 
 export function Brand({ badge }: { badge?: string }) {
   return (
-    <span className="brand" aria-label="PaperTrail">
+    <span className="brand">
       <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
         <rect width="32" height="32" rx="8" fill="#08766A" />
         <path

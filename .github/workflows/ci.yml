@@ -71,3 +71,36 @@ jobs:
 
       - name: Run E2E suite
         run: npm run test:e2e
+
+  redis-integration:
+    name: Optional Redis integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: checks
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies and generate Prisma client
+        run: npm ci
+
+      - name: Run Redis integration tests
+        env:
+          REDIS_TEST_URL: redis://127.0.0.1:6379
+        run: npm run test:redis

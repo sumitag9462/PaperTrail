@@ -28,21 +28,27 @@ npm start
 
 ### Sample customer lookups
 
-- `PT-1003` + `mei.tanaka@example.com` — tests case and whitespace normalization (`Order received`)
-- `PT-1004` + `lucas.pereira@example.com` — shows `Temporarily paused` without revealing the internal passport note
+| Reference | Email | What it demonstrates |
+| --- | --- | --- |
+| `PT-1003` | `mei.tanaka@example.com` | Case and trailing-whitespace normalization (`Order received`) |
+| `PT-1004` | `lucas.pereira@example.com` | Held order (`Temporarily paused`; internal passport note hidden) |
+| `PT-1005` | `sara.haddad@example.com` | Delivered order (terminal; excluded from Today's Focus) |
+| `PT-1009` | `owen.clarke@example.com` | Legacy imported hold with `null` reason (staff warning; resumes to `DOCS_CHECKED`) |
+| `PT-1010` | `elif.kaya@example.com` | Issued overdue order (delivering it promotes `PT-1004` into Today's Focus) |
 
 ## Key Features
 
 - **Operations desk (`/`):** Six interactive summary cards, debounced search (reference/name only, never email), combinable stage/risk/service filters, sorting (`neededBy` nulls last), and pagination metadata.
 - **Order lifecycle drawer:** Native modal `<dialog>` with 5-step progress indicator, mandatory actor name (saved per tab in `sessionStorage` after save), one-step advance, hold with mandatory reason, resume to exact saved `heldFrom`, delivery confirmation, unsaved-draft guard, conflict (`409`) recovery, and append-only audit history.
 - **Today's Focus:** Global top-10 daily recommendation view independent of active table filters, showing deciding date, basis, factual tie-break note, warnings, and suggested next step.
-- **Customer tracking (`/track`):** `POST /api/status` lookup with generic mismatch error (`404`), per-IP rate limiting (`429`), and strict 4-field response allowlist (`reference`, `service`, `status`, `message`).
+- **Customer tracking (`/track`):** `POST /api/status` lookup with generic mismatch error (`404`), per-IP rate limiting (`429` with `Retry-After` countdown and optional Redis-backed shared limits), and strict 4-field response allowlist (`reference`, `service`, `status`, `message`).
 
 ## Technology Choices
 
 - **TypeScript (`5.8.3`), React (`18.3.1`), Vite (`6.4.6`):** Fast strict-typed SPA with zero router or state-library bloat.
 - **Express (`5.1.0`):** Lightweight dual HTTP listeners separating staff operations (`:3000`) from customer lookup (`:3001`).
 - **Prisma (`6.19.0`) + SQLite:** Relational schema with committed migrations, `CHECK`/foreign-key/unique constraints, and zero external database setup.
+- **Redis client (`redis@6.4.0`, optional):** Optional shared atomic fixed-window rate limiter for `POST /api/status` (`REDIS_URL` unset by default; local runs use in-memory limits with zero Redis dependency).
 - **Handwritten TypeScript validators** (`shared/rules.ts`, `server/validation.ts`, `server/seed.ts`): Zero extra schema-validation dependency (no Zod).
 - **`node:test` + Playwright (`1.56.1`):** Built-in Node runner for core tests plus optional Chromium E2E checks.
 
@@ -84,43 +90,53 @@ flowchart LR
 
 - **Atomicity & freshness:** `executeOrderAction()` ([server/orders.ts](server/orders.ts)) serializes in-process writes per `PrismaClient`, validates transitions server-side inside `db.$transaction()`, checks the expected `version` predicate (`409` on stale updates), and writes exactly one `Change` row alongside the stage update. A SQLite trigger test in `tests/db.test.ts` and `tests/api.test.ts` verifies rollback when history insertion fails.
 - **No staff routes on `:3001`:** The customer listener mounts only `/api/health`, `/api/ready`, `POST /api/status`, and static SPA routes.
+- **Shared rate limiting:** `server/main.ts` creates one `RateLimiter` instance and injects it into both listeners (`:3000` and `:3001`) so customer lookups share one bucket.
+
+## Optional Redis Distributed Rate Limiting
+
+Redis is **optional** and **not** required for `npm ci`, `npm test`, or `npm start`.
+
+- **Role separation:** **Prisma** is the ORM, **SQLite** is the persistent source of truth for orders and audit history, and **Redis** (only when `REDIS_URL` is configured) holds ephemeral customer-lookup rate-limit counters (`CUSTOMER_RATE_LIMIT` / `CUSTOMER_RATE_WINDOW_MS`).
+- **Configuration (see [.env.example](.env.example)):** Set `REDIS_URL` (`redis://` or `rediss://`), optional `REDIS_KEY_PREFIX` (default `papertrail:local`), `REDIS_REQUIRED` (`false` default), and optional `REDIS_CONNECT_TIMEOUT_MS` / `REDIS_COMMAND_TIMEOUT_MS`.
+- **Atomicity & privacy:** `FIXED_WINDOW_LUA` (`server/redis-rate-limit.ts`) executes `GET`/`INCR`/`PEXPIRE`/`PTTL` atomically without extending TTL on blocked retries. Keys store only a SHA-256 hash prefix (`${prefix}:customer-lookup:v1:<32hex>`), never raw emails, order references, or IPs.
+- **Failure modes:** When `REDIS_REQUIRED=false` (default), outages degrade once to an in-memory fallback and recover automatically when Redis reconnects. When `REDIS_REQUIRED=true`, unreachable startup exits non-zero and runtime outages fail closed (`503` on `/api/status` and `/api/ready` with safe copy and zero credential leaks).
+- **Local integration test:** `npm run test:redis` exercises 12 scenarios against `REDIS_TEST_URL` or an ephemeral local `redis-server`, cleaning only its unique UUID prefix (never `FLUSHALL`/`FLUSHDB`).
+- **Limitations:** Per-IP limits can throttle shared-NAT users; fixed windows permit up to 2× burst across window boundaries; in-memory fallback loses cross-process sharing during an outage; Redis restarts/eviction reset active windows; and SQLite remains single-node.
 
 ## Testing
 
-Core checks run via `npm test` (30 unit, priority, config, DB, and HTTP API tests on isolated temp SQLite files). Optional extended checks:
+Core checks run via `npm test` (39 unit, priority, config, rate-limit, Redis-mock, DB, and HTTP API tests on isolated temp SQLite files). Optional extended checks:
 
 ```sh
 npm run format:check
 npm run lint
 npm run build
+npm run test:redis    # real Redis (uses REDIS_TEST_URL or local redis-server)
 npm run test:e2e      # requires Playwright Chromium (npx playwright install chromium)
 ```
 
-Note: `30/30 passed` is the test pass rate, not a code coverage percentage. Measured backend/domain V8 coverage (excluding `src/` React UI) and detailed commands are documented in [docs/testing.md](docs/testing.md).
+Note: `39/39 passed` is the test pass rate, not a code coverage percentage. Measured backend/domain V8 coverage (excluding `src/` React UI) and detailed commands are documented in [docs/testing.md](docs/testing.md).
 
 ## Prisma Learning Focus
 
-Prisma 6 was a **new tool** for me on this project. I used it across `prisma/schema.prisma`, committed SQLite migrations, and `executeOrderAction()` in `server/orders.ts` to model the one-to-many `Order` → `Change` relation, enforce database-level `CHECK` and unique constraints, and run atomic transactions with optimistic concurrency (`version`).
+This project uses Prisma 6 (`prisma/schema.prisma`, committed SQLite migration, and `executeOrderAction()` in `server/orders.ts`) to model the one-to-many `Order` → `Change` relation, enforce database-level `CHECK` and unique constraints, and run atomic transactions with optimistic concurrency (`version`).
 
-One nuance that stood out while working with Prisma + SQLite was transaction behavior: assuming Prisma automatically handles concurrent SQLite writes and missing DB files led to real issues (`migrate deploy` expecting an existing empty file on disk, and concurrent `DEFERRED` transactions deadlocking during write bursts until writes were serialized per `PrismaClient` inside `server/orders.ts`). Before the interview, I am reviewing the Prisma schema, migration SQL, and transaction flow directly so I can explain and modify them confidently.
+*Candidate disclosure note:* Before final submission, replace this note with your personal first-person summary of which tool was genuinely new to you, how you learned it, and one specific concept that confused you at first.
 
 ## AI Usage, Verification, and Time Spent
 
-- **Tools used:** Codex, Antigravity, and ChatGPT.
-- **How AI assisted:** These tools assisted substantially across scaffolding, implementing features, writing automated tests, running local audits and browser checks, fixing confirmed edge cases, and drafting documentation.
-- **Verification & ownership:** All code changes are backed by executable local tests (`npm test` `30/30` and `npm run test:e2e` `10` Chromium flows). I am continuing my personal code walkthrough and live-edit review before the interview, and I remain responsible for the submitted work.
-- **Concrete mistakes caught during verification:**
-  1. An attempted switch to SQLite `WAL` journal mode passed single-client checks but failed concurrent multi-client reads in `tests/db.test.ts` with `SQLITE_IOERR_SHORT_READ (522)` — it was reverted to default `DELETE` mode with per-client write serialization (`withSerializedWrite`) and `busy_timeout = 5000`.
-  2. In `src/Details.tsx`, hitting a `409` conflict while in hold mode hid the textarea once the order became `ON_HOLD` or `DELIVERED`, yet closing still triggered a phantom "Discard your unsaved hold reason?" prompt (`F66-001`, fixed with E2E regression flow `7`).
-- **Approximate time spent:** Approximately **3 hours so far** (still ongoing — personal walkthrough review, demo video recording, and final submission polish remain).
-- **Demonstration video:** Not yet recorded (planned 3–5 min narrated walkthrough following [WALKTHROUGH.md](WALKTHROUGH.md)).
+AI coding tools assisted substantially in developing, testing, auditing, documenting, and refining this codebase and its tests. Before final submission, the candidate must add their honest personal account of:
+
+- Which AI tools were used, what they generated, and what the candidate personally reviewed and tested.
+- One concrete mistake or limitation caught during verification (for example, an initial assumption that Prisma creates a missing SQLite file, or an aborted `WAL` journal-mode switch that failed a multi-client test in `tests/db.test.ts`).
+- Approximate actual time spent (hands-on study, implementation, debugging, review, and recording).
 
 ## Known Limitations and Next Steps
 
 This repository is designed for local loopback evaluation (`127.0.0.1`) with fictional data. Before any public production deployment:
 
 - Add real staff authentication and RBAC (typed actor names are not auth) and terminate TLS/HTTPS.
-- Replace the in-memory single-process rate limiter with a shared store (e.g. Redis) and move from single-file SQLite to managed PostgreSQL with backups, SQL-side filtering/pagination, and monitoring.
+- Enable the optional Redis rate limiter (`REDIS_URL` / `REDIS_REQUIRED=true`) for multi-instance customer lookup limits, and move from single-file SQLite to managed PostgreSQL with backups, SQL-side filtering/pagination, and monitoring.
 - Plan a tested upgrade path off Prisma `6.19.0` (4 transitive high `npm audit` findings under `@prisma/config` → `deepmerge-ts` / `effect`; automated fix requires breaking major `prisma@8.0.1`).
 - Note: Firefox and WebKit/Safari engines and manual screen-reader testing were not run locally; verification covered headless Chromium and `axe-core`.
 
@@ -129,3 +145,4 @@ This repository is designed for local loopback evaluation (`127.0.0.1`) with fic
 - [WALKTHROUGH.md](WALKTHROUGH.md) — 3–5 minute demo outline (`npm run record` creates an automated silent reference capture on a disposable DB; record personal narration separately before submission)
 - [docs/architecture.md](docs/architecture.md) — system flow, trust boundaries, schema, and concurrency design
 - [docs/testing.md](docs/testing.md) — test suites, optional commands, and coverage instructions
+- [docs/deployment.md](docs/deployment.md) — hosting comparison, env reference, SQLite backup/restore, and recovery runbook

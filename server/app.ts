@@ -16,7 +16,7 @@ import {
   getPriorities,
   listDesk
 } from "./orders";
-import { createRateLimiter } from "./rate-limit";
+import { createRateLimiter, type RateLimiter } from "./rate-limit";
 import {
   parseCustomerLookupBody,
   parseOrderListQuery,
@@ -29,6 +29,7 @@ export type CreateAppOptions = {
   webOrigin?: string | null;
   customerRateLimit?: number;
   customerRateWindowMs?: number;
+  rateLimiter?: RateLimiter;
 };
 
 function requireJsonContentType(): RequestHandler {
@@ -55,10 +56,12 @@ export function createApp(
   const logger =
     options.logger ?? createLogger(process.env.NODE_ENV === "test" ? "silent" : "info");
   const webOrigin = options.webOrigin ?? null;
-  const limiter = createRateLimiter({
-    max: options.customerRateLimit ?? 30,
-    windowMs: options.customerRateWindowMs ?? 60_000
-  });
+  const limiter: RateLimiter =
+    options.rateLimiter ??
+    createRateLimiter({
+      max: options.customerRateLimit ?? 30,
+      windowMs: options.customerRateWindowMs ?? 60_000
+    });
 
   const app = express();
   app.disable("x-powered-by");
@@ -127,6 +130,19 @@ export function createApp(
   app.get("/api/ready", async (_req, res) => {
     try {
       await db.$queryRawUnsafe("SELECT 1;");
+      if (limiter.isHealthy && !limiter.isHealthy()) {
+        res.locals.errorCode = "SERVICE_UNAVAILABLE";
+        res
+          .status(503)
+          .json(
+            formatErrorBody(
+              "SERVICE_UNAVAILABLE",
+              "Order tracking is temporarily unavailable.",
+              String(res.locals.requestId)
+            )
+          );
+        return;
+      }
       res.json({ status: "ready", database: "ok" });
     } catch {
       res.locals.errorCode = "SERVICE_UNAVAILABLE";
@@ -142,22 +158,27 @@ export function createApp(
     }
   });
 
-  const customerLimitMiddleware: RequestHandler = (req, res, next) => {
-    const key = req.ip || req.socket.remoteAddress || "local";
-    const decision = limiter.check(key);
-    if (!decision.allowed) {
-      res.set("Retry-After", String(decision.retryAfterSeconds));
-      next(
-        new ApiError(
-          429,
-          "RATE_LIMIT_EXCEEDED",
-          "Too many lookup attempts. Please wait before trying again.",
-          decision.retryAfterSeconds
-        )
-      );
-      return;
+  const customerLimitMiddleware: RequestHandler = async (req, res, next) => {
+    try {
+      const key = req.ip || req.socket.remoteAddress || "local";
+      const decision = await limiter.check(key);
+      if (res.headersSent) return;
+      if (!decision.allowed) {
+        res.set("Retry-After", String(decision.retryAfterSeconds));
+        next(
+          new ApiError(
+            429,
+            "RATE_LIMIT_EXCEEDED",
+            "Too many lookup attempts. Please wait before trying again.",
+            decision.retryAfterSeconds
+          )
+        );
+        return;
+      }
+      next();
+    } catch (error) {
+      if (!res.headersSent) next(error);
     }
-    next();
   };
 
   app.post(
@@ -223,10 +244,20 @@ export function createApp(
     });
   }
 
-  const indexHtml = resolve(REPO_ROOT, "dist/index.html");
-  app.use("/assets", express.static(resolve(REPO_ROOT, "dist/assets")));
+  const distDir = resolve(REPO_ROOT, "dist");
+  const indexHtml = resolve(distDir, "index.html");
+  const faviconSvg = resolve(distDir, "favicon.svg");
+  app.use("/assets", express.static(resolve(distDir, "assets")));
   app.get("/favicon.svg", (_req, res) => {
-    res.sendFile(resolve(REPO_ROOT, "dist/favicon.svg"));
+    if (!existsSync(faviconSvg)) {
+      res.locals.errorCode = "NOT_FOUND";
+      res
+        .status(404)
+        .json(formatErrorBody("NOT_FOUND", "Not found.", String(res.locals.requestId)));
+      return;
+    }
+    // Pass root explicitly so Express/send does not reject ancestor dot-directories.
+    res.sendFile("favicon.svg", { root: distDir });
   });
   app.get(["/", "/track"], (_req, res) => {
     if (!existsSync(indexHtml)) {
@@ -242,7 +273,7 @@ export function createApp(
         );
       return;
     }
-    res.sendFile(indexHtml);
+    res.sendFile("index.html", { root: distDir });
   });
   app.use((req, res) => {
     res.locals.errorCode = "NOT_FOUND";
@@ -253,7 +284,7 @@ export function createApp(
       req.accepts("html") &&
       existsSync(indexHtml)
     ) {
-      res.status(404).sendFile(indexHtml);
+      res.status(404).sendFile("index.html", { root: distDir });
       return;
     }
     res

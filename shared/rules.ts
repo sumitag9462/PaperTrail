@@ -8,6 +8,7 @@ export const MAX_HOLD_REASON_LENGTH = 500;
 export const MAX_REFERENCE_LENGTH = 60;
 export const MAX_CUSTOMER_NAME_LENGTH = 160;
 export const MAX_EMAIL_LENGTH = 254;
+export const MAX_SEARCH_LENGTH = 80;
 const MAX_WORKING_DAY_STEP = 36_500; // 100 years guard against accidental runaway loops.
 
 export const SERVICES = {
@@ -40,7 +41,19 @@ export const ACTIVE_HOLD_FROM_STAGES: readonly NormalStage[] = [
 export const ORDER_ACTIONS = ["advance", "hold", "resume"] as const;
 export type OrderAction = (typeof ORDER_ACTIONS)[number];
 
-export type RiskStatus = "LATE" | "AT_RISK" | "ON_TRACK" | "COMPLETED";
+export const RISK_STATUSES = ["LATE", "AT_RISK", "ON_TRACK", "COMPLETED"] as const;
+export type RiskStatus = (typeof RISK_STATUSES)[number];
+
+export const ORDER_SORT_FIELDS = [
+  "reference",
+  "customerName",
+  "receivedOn",
+  "due",
+  "stageSince",
+  "neededBy",
+  "priorityDate"
+] as const;
+export type SortField = (typeof ORDER_SORT_FIELDS)[number];
 
 export const stageName: Record<OrderStage, string> = {
   RECEIVED: "Received",

@@ -1,16 +1,22 @@
 import {
   MAX_EMAIL_LENGTH,
   MAX_REFERENCE_LENGTH,
+  MAX_SEARCH_LENGTH,
+  ORDER_SORT_FIELDS,
+  RISK_STATUSES,
   hasDisallowedControlChar,
   isOrderStage,
   isServiceCode,
   normalizeReference,
   type OrderStage,
   type RiskStatus,
-  type ServiceCode
+  type ServiceCode,
+  type SortField
 } from "../shared/rules";
 import { ApiError } from "./errors";
-import type { OrderFilterOptions, SortField } from "./orders";
+import type { OrderFilterOptions } from "./orders";
+
+export { MAX_SEARCH_LENGTH };
 
 const ALLOWED_QUERY_KEYS = new Set([
   "stage",
@@ -23,18 +29,9 @@ const ALLOWED_QUERY_KEYS = new Set([
   "pageSize"
 ]);
 
-const RISK_VALUES = new Set<RiskStatus>(["LATE", "AT_RISK", "ON_TRACK", "COMPLETED"]);
-const SORT_FIELDS = new Set<SortField>([
-  "reference",
-  "customerName",
-  "receivedOn",
-  "due",
-  "stageSince",
-  "neededBy",
-  "priorityDate"
-]);
+const RISK_VALUES = new Set<RiskStatus>(RISK_STATUSES);
+const SORT_FIELDS = new Set<SortField>(ORDER_SORT_FIELDS);
 
-export const MAX_SEARCH_LENGTH = 80;
 export const MAX_PAGE_SIZE = 100;
 export const DEFAULT_PAGE_SIZE = 20;
 
@@ -116,6 +113,13 @@ export function parseOrderListQuery(
     options.service = service as ServiceCode;
   }
 
+  if (typeof query.search === "string" && hasDisallowedControlChar(query.search)) {
+    throw new ApiError(
+      400,
+      "INVALID_FILTER",
+      "Search query cannot contain control characters."
+    );
+  }
   const search = readSingleQueryValue(query, "search");
   if (search !== undefined && search !== "") {
     if (search.length > MAX_SEARCH_LENGTH) {
@@ -150,13 +154,13 @@ export function parseOrderListQuery(
 
   const pageRaw = readSingleQueryValue(query, "page");
   const pageSizeRaw = readSingleQueryValue(query, "pageSize");
-  if (pageRaw !== undefined || pageSizeRaw !== undefined) {
-    options.page =
-      pageRaw !== undefined ? parsePositiveInt(pageRaw, "page", 10_000) : 1;
-    options.pageSize =
-      pageSizeRaw !== undefined
-        ? parsePositiveInt(pageSizeRaw, "pageSize", MAX_PAGE_SIZE)
-        : DEFAULT_PAGE_SIZE;
+  const hasPage = pageRaw !== undefined && pageRaw !== "";
+  const hasPageSize = pageSizeRaw !== undefined && pageSizeRaw !== "";
+  if (hasPage || hasPageSize) {
+    options.page = hasPage ? parsePositiveInt(pageRaw, "page", 10_000) : 1;
+    options.pageSize = hasPageSize
+      ? parsePositiveInt(pageSizeRaw, "pageSize", MAX_PAGE_SIZE)
+      : DEFAULT_PAGE_SIZE;
   }
 
   return options;

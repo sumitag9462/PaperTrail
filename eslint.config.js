@@ -6,12 +6,13 @@ export default tseslint.config(
     ignores: [
       "dist/**",
       "node_modules/**",
-      "Extras/**",
       "prisma/migrations/**",
       "tests-output/**",
       "coverage/**",
       "playwright-report/**",
       "test-results/**",
+      "qa-audit/**",
+      "qa-remediation/**",
       "scripts/generate.cjs"
     ]
   },

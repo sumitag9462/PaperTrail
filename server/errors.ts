@@ -4,6 +4,7 @@ import {
   type DomainErrorCode
 } from "../shared/rules";
 import { Conflict, DatabaseBusyError, MissingOrder } from "./orders";
+import { RateLimiterUnavailableError } from "./rate-limit";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -62,6 +63,14 @@ export function mapErrorToHttp(error: unknown): {
       status: 503,
       code: "DATABASE_BUSY",
       message: "Database is temporarily busy. Please try again.",
+      isUnexpected: false
+    };
+  }
+  if (error instanceof RateLimiterUnavailableError) {
+    return {
+      status: 503,
+      code: "SERVICE_UNAVAILABLE",
+      message: "Order tracking is temporarily unavailable. Please try again shortly.",
       isUnexpected: false
     };
   }

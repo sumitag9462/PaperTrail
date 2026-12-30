@@ -13,8 +13,11 @@ flowchart LR
   CustUI --> CustAPI["Express Customer Listener (:3001)"]
 
   StaffAPI --> Orders["server/orders.ts (queries + serialized OCC tx)"]
+  CustAPI --> Limiter["RateLimiter (memory or optional Redis)"]
+  StaffAPI -.-> Limiter
   CustAPI --> Lookup["findCustomerOrder (explicit 3-col select)"]
 
+  Limiter -.-> Redis["Redis (optional, ephemeral counters)"]
   Orders --> Rules["shared/rules.ts (pure domain engine)"]
   Lookup --> Rules
 
@@ -26,6 +29,7 @@ flowchart LR
 - **Staff listener (`PORT=3000`):** Local trusted evaluation surface (`HOST=127.0.0.1`). Typed staff names are audit attribution only, not authentication. `loadConfig()` fails closed if `NODE_ENV=production` attempts to bind off-loopback without explicit override.
 - **Customer listener (`CUSTOMER_PORT=3001`):** Mounts only `/api/health`, `/api/ready`, `POST /api/status` (rate-limited, JSON `<= 8kb`), and static SPA assets. Zero `/api/orders*` or `/api/dashboard/*` routes exist on this listener.
 - **Pure domain boundary:** ESLint (`no-restricted-imports`) and split TypeScript configs (`tsconfig.server.json`, `tsconfig.web.json`) prevent `shared/rules.ts` from importing Node/Prisma/DOM and prevent `src/` from importing `server/` or `@prisma/client`.
+- **Rate-limiting boundary:** `server/main.ts` constructs one `RateLimiter` (`server/rate-limit.ts` / `server/redis-rate-limit.ts`) and shares it across both listeners. When `REDIS_URL` is unset, zero Redis code connects and requests use the in-memory fixed-window limiter. When configured, `FIXED_WINDOW_LUA` enforces atomic per-window increments under hashed keys (`${prefix}:customer-lookup:v1:<sha256_32hex>`), with `redis_client` never logging URLs or credentials. Optional mode degrades once to an in-memory fallback and recovers automatically on reconnect; `REDIS_REQUIRED=true` fails startup when unreachable, returns `503` on `/api/status` and `/api/ready` during outages, and clears disconnect outages automatically on Redis `ready`.
 
 ## Data Model (`prisma/schema.prisma`)
 

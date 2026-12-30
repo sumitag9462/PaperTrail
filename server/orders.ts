@@ -27,8 +27,11 @@ import {
   type RiskStatus,
   type Row,
   type ServiceCode,
+  type SortField,
   type OrderStage
 } from "../shared/rules";
+
+export type { SortField };
 
 export class MissingOrder extends Error {
   readonly code = "ORDER_NOT_FOUND";
@@ -60,15 +63,6 @@ export type OrderMutationResult = {
   version: number;
   allowedActions: OrderAction[];
 };
-
-export type SortField =
-  | "reference"
-  | "customerName"
-  | "receivedOn"
-  | "due"
-  | "stageSince"
-  | "neededBy"
-  | "priorityDate";
 
 export type OrderFilterOptions = {
   stage?: OrderStage;

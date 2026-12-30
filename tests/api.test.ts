@@ -207,6 +207,72 @@ test("Group B, C, D: listing, filtering, search, sorting, pagination, and dashbo
     await fetch(env.ops + "/api/orders?search=mei.tanaka@example.com")
   ).json()) as Desk;
   assert.equal(emailSearch.orders.length, 0);
+  // Due date is not searchable (MUT-31 regression).
+  const dueSearch = (await (
+    await fetch(env.ops + "/api/orders?search=2027-01-07")
+  ).json()) as Desk;
+  assert.equal(dueSearch.orders.length, 0);
+  // Search length boundary: empty, 1, 79, 80 accepted, 81 rejected (MUT-36 / PT-UX-001).
+  for (const okSearch of [
+    "",
+    "P",
+    "A".repeat(79),
+    "A".repeat(80),
+    encodeURIComponent("José"),
+    encodeURIComponent("田中"),
+    encodeURIComponent("O'Brien-Smith")
+  ]) {
+    assert.equal(
+      (await fetch(env.ops + "/api/orders?search=" + okSearch)).status,
+      200,
+      `Expected 200 for search=${okSearch.slice(0, 20)}`
+    );
+  }
+  assert.equal(
+    (await fetch(env.ops + "/api/orders?search=" + "A".repeat(81))).status,
+    400
+  );
+  // Disallowed control chars rejected consistently with ref/email validation (PT-CODE-001).
+  for (const badSearch of [
+    "%00",
+    "foo%00bar",
+    "%07",
+    "foo%0A",
+    "%0Abar",
+    "%1F",
+    "%7F"
+  ]) {
+    const res = await fetch(env.ops + "/api/orders?search=" + badSearch);
+    assert.equal(res.status, 400, `Expected 400 for search=${badSearch}`);
+    const body = (await res.json()) as ApiErrorResponse;
+    assert.equal(body.error.code, "INVALID_FILTER");
+  }
+  assert.equal(await env.db.order.count(), 12);
+  // Empty page/pageSize are treated as unset, consistent with other query params (AUTO-BE-004).
+  assert.equal((await fetch(env.ops + "/api/orders?page=&pageSize=")).status, 200);
+
+  // All 7 shared ORDER_SORT_FIELDS work asc & desc with deterministic reference tie-break (PT-DOC-003).
+  const { ORDER_SORT_FIELDS } = await import("../shared/rules");
+  for (const field of ORDER_SORT_FIELDS) {
+    for (const dir of ["asc", "desc"] as const) {
+      const res = await fetch(env.ops + `/api/orders?sortBy=${field}&sortOrder=${dir}`);
+      assert.equal(res.status, 200, `sortBy=${field}&sortOrder=${dir}`);
+      const body = (await res.json()) as Desk;
+      assert.equal(body.orders.length, 12);
+      if (field === "neededBy") continue;
+      for (let i = 1; i < body.orders.length; i++) {
+        const prev = body.orders[i - 1]!;
+        const curr = body.orders[i]!;
+        const cmp =
+          prev[field].localeCompare(curr[field]) ||
+          prev.reference.localeCompare(curr.reference);
+        assert.ok(
+          dir === "asc" ? cmp <= 0 : cmp >= 0,
+          `Sort order violated for ${field} ${dir}: ${prev.reference} vs ${curr.reference}`
+        );
+      }
+    }
+  }
 
   // Filtering before pagination on 4 LATE orders, pageSize=2.
   const p1 = (await (
@@ -226,12 +292,20 @@ test("Group B, C, D: listing, filtering, search, sorting, pagination, and dashbo
   );
   assert.equal(p3.orders.length, 0);
 
-  // Sorting by neededBy puts null values last.
-  const byNeed = (await (
-    await fetch(env.ops + "/api/orders?sortBy=neededBy&sortOrder=asc")
-  ).json()) as Desk;
-  assert.equal(byNeed.orders[0]?.reference, "PT-1007"); // 2027-01-12
-  assert.equal(byNeed.orders[byNeed.orders.length - 1]?.neededBy, null);
+  // Sorting by neededBy puts ALL null values strictly after ALL non-null values (asc & desc, MUT-32).
+  for (const dir of ["asc", "desc"] as const) {
+    const byNeed = (await (
+      await fetch(env.ops + `/api/orders?sortBy=neededBy&sortOrder=${dir}`)
+    ).json()) as Desk;
+    const firstNull = byNeed.orders.findIndex((o) => o.neededBy === null);
+    assert.ok(firstNull > 0, `Expected non-null orders before nulls (${dir})`);
+    assert.ok(
+      byNeed.orders.slice(firstNull).every((o) => o.neededBy === null),
+      `Non-null order found after null (${dir})`
+    );
+    if (dir === "asc") assert.equal(byNeed.orders[0]?.reference, "PT-1007");
+    if (dir === "desc") assert.equal(byNeed.orders[0]?.reference, "PT-1006");
+  }
 
   // Invalid query parameters rejected with 400.
   for (const qs of [
@@ -585,6 +659,18 @@ test("Group K: narrow P2028 classification and customer lookup extra-key rejecti
     DatabaseBusyError
   );
 
+  // P1008 timeout also maps to DatabaseBusyError (MUT-33 regression).
+  await assert.rejects(
+    () =>
+      executeOrderAction(
+        makeFakeDb("P1008", "Operations timed out after 5000ms"),
+        "PT-1003",
+        { actor: "QA", action: "advance", version: 0 },
+        "2027-01-11"
+      ),
+    DatabaseBusyError
+  );
+
   await assert.rejects(
     () =>
       executeOrderAction(
@@ -632,7 +718,10 @@ test("Group L: control-char rejection on JSON payloads and safe root route respo
   });
   assert.equal(multilineHold.status, 200);
 
-  // Root route returns 200 (built dist/) or clean 404 JSON (unbuilt), never 500.
+  // Root route and favicon return 200 (built dist/) or clean 404 JSON (unbuilt), never 500
+  // — including when the repository resides inside a dot-prefixed directory (AUTO-BE-001/007).
   const rootRes = await fetch(env.ops + "/");
   assert.ok(rootRes.status === 200 || rootRes.status === 404, String(rootRes.status));
+  const favRes = await fetch(env.ops + "/favicon.svg");
+  assert.ok(favRes.status === 200 || favRes.status === 404, String(favRes.status));
 });

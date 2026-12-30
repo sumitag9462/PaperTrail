@@ -60,6 +60,10 @@ test("loadConfig rejects invalid ports, port collisions, bad NODE_ENV, and inval
   assert.throws(() => loadConfig({ NODE_ENV: "staging" }), ConfigError);
   assert.throws(() => loadConfig({ DATABASE_URL: "postgres://x" }), ConfigError);
   assert.throws(() => loadConfig({ DATABASE_URL: "file::memory:" }), ConfigError);
+  assert.throws(
+    () => loadConfig({ DATABASE_URL: "file::memory:?cache=shared" }),
+    ConfigError
+  );
   assert.throws(() => loadConfig({ LOG_LEVEL: "verbose" }), ConfigError);
   assert.throws(() => loadConfig({ WEB_ORIGIN: "*" }), ConfigError);
   assert.throws(() => loadConfig({ WEB_ORIGIN: "ftp://example.com" }), ConfigError);

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   ALL_STAGES,
+  MAX_SEARCH_LENGTH,
   SERVICES,
   SERVICE_CODES,
   getServiceName,
@@ -75,7 +76,9 @@ function Operations() {
   const [desk, setDesk] = useState<Desk | null>(null);
   const [priorities, setPriorities] = useState<PriorityResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [ordersRefreshing, setOrdersRefreshing] = useState(false);
+  const [prioritiesRefreshing, setPrioritiesRefreshing] = useState(false);
+  const refreshing = ordersRefreshing || prioritiesRefreshing;
   const [error, setError] = useState("");
   const [priorityError, setPriorityError] = useState("");
   const [notice, setNotice] = useState("");
@@ -112,7 +115,7 @@ function Operations() {
   const loadOrders = useCallback(
     async (signal?: AbortSignal, showSpinner = false) => {
       const reqId = ++ordersReqId.current;
-      if (showSpinner) setRefreshing(true);
+      if (showSpinner) setOrdersRefreshing(true);
       setError("");
       try {
         const [deskRes, summaryRes] = await Promise.all([
@@ -153,7 +156,7 @@ function Operations() {
       } finally {
         if (!signal?.aborted && reqId === ordersReqId.current) {
           setLoading(false);
-          setRefreshing(false);
+          setOrdersRefreshing(false);
         }
       }
     },
@@ -163,7 +166,7 @@ function Operations() {
   const loadPriorities = useCallback(
     async (signal?: AbortSignal, showSpinner = false) => {
       const reqId = ++prioritiesReqId.current;
-      if (showSpinner) setRefreshing(true);
+      if (showSpinner) setPrioritiesRefreshing(true);
       setPriorityError("");
       try {
         const res = await fetchPriorities(signal);
@@ -177,7 +180,7 @@ function Operations() {
         );
       } finally {
         if (!signal?.aborted && reqId === prioritiesReqId.current) {
-          if (showSpinner) setRefreshing(false);
+          setPrioritiesRefreshing(false);
         }
       }
     },
@@ -286,7 +289,7 @@ function Operations() {
           </div>
           <button
             type="button"
-            className={focusMode ? "btn-secondary" : "btn-dark"}
+            className={(focusMode ? "btn-secondary" : "btn-dark") + " mode-toggle"}
             onClick={() => setFocusMode((prev) => !prev)}
           >
             {focusMode ? (
@@ -427,6 +430,7 @@ function Operations() {
                   <input
                     id="order-search"
                     type="search"
+                    maxLength={MAX_SEARCH_LENGTH}
                     placeholder="Search name or reference"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
@@ -691,14 +695,7 @@ function Operations() {
                           </span>
                         </td>
                         <td className="col-stage">
-                          <div
-                            style={{
-                              display: "flex",
-                              flexWrap: "wrap",
-                              gap: 6,
-                              alignItems: "center"
-                            }}
-                          >
+                          <div className="focus-badges">
                             <StageBadge stage={item.stage} />
                             {item.missingHoldReason && (
                               <span
@@ -943,7 +940,7 @@ function Operations() {
                     : ""}
               </span>
               {!focusMode && meta && meta.totalPages > 1 && (
-                <div className="pagination" aria-label="Pagination">
+                <nav className="pagination" aria-label="Pagination">
                   <button
                     type="button"
                     className="page-btn"
@@ -963,7 +960,7 @@ function Operations() {
                   >
                     Next
                   </button>
-                </div>
+                </nav>
               )}
             </footer>
           )}

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -25,11 +25,36 @@ export function Customer() {
   const [email, setEmail] = useState("");
   const [result, setResult] = useState<CustomerView | null>(null);
   const [error, setError] = useState("");
+  const [rateLimitedUntil, setRateLimitedUntil] = useState<number | null>(null);
+  const [retrySeconds, setRetrySeconds] = useState(0);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (rateLimitedUntil === null) return;
+    const updateRemaining = () => {
+      const remaining = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setRetrySeconds(0);
+        setRateLimitedUntil(null);
+        setError("");
+      } else {
+        setRetrySeconds(remaining);
+      }
+    };
+    updateRemaining();
+    const timer = setInterval(updateRemaining, 250);
+    return () => clearInterval(timer);
+  }, [rateLimitedUntil]);
+
+  useEffect(() => {
+    return () => {
+      activeLookup.current?.abort();
+    };
+  }, []);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || retrySeconds > 0) return;
     activeLookup.current?.abort();
     const controller = new AbortController();
     activeLookup.current = controller;
@@ -43,13 +68,24 @@ export function Customer() {
       setResult(data);
       setReference("");
       setEmail("");
+      setRateLimitedUntil(null);
+      setRetrySeconds(0);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (err instanceof ApiClientError && err.status === 429) {
-        const wait = err.retryAfterSeconds
-          ? ` Please wait about ${err.retryAfterSeconds} seconds before trying again.`
-          : " Please wait a moment before trying again.";
-        setError("Too many lookup attempts." + wait);
+        const wait =
+          err.retryAfterSeconds && err.retryAfterSeconds > 0
+            ? err.retryAfterSeconds
+            : 60;
+        setRetrySeconds(wait);
+        setRateLimitedUntil(Date.now() + wait * 1000);
+        setError(
+          `Too many lookup attempts. Please try again in ${wait} second${wait === 1 ? "" : "s"}.`
+        );
+      } else if (err instanceof ApiClientError && err.status === 503) {
+        setError(
+          "Order tracking is temporarily unavailable. Please try again shortly."
+        );
       } else if (err instanceof ApiClientError && err.status === 404) {
         setError(
           "We couldn’t find an order matching those details. Please check your reference and email."
@@ -164,15 +200,37 @@ export function Customer() {
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </label>
-              {error && (
-                <div className="alert danger" role="alert" style={{ marginBottom: 12 }}>
+              {(error || retrySeconds > 0) && (
+                <div className="alert danger" style={{ marginBottom: 12 }}>
                   <AlertTriangle size={16} aria-hidden="true" />
-                  <span>{error}</span>
+                  <span>
+                    {retrySeconds > 0 ? (
+                      <>
+                        <span role="alert">Too many lookup attempts.</span>{" "}
+                        <span aria-live="off">
+                          Please try again in {retrySeconds} second
+                          {retrySeconds === 1 ? "" : "s"}.
+                        </span>
+                      </>
+                    ) : (
+                      <span role="alert">{error}</span>
+                    )}
+                  </span>
                 </div>
               )}
-              <button type="submit" className="btn-primary" disabled={busy}>
-                {busy ? "Checking your order…" : "Check order status"}
-                {!busy && <ArrowRight size={16} aria-hidden="true" />}
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={busy || retrySeconds > 0}
+              >
+                {busy
+                  ? "Checking your order…"
+                  : retrySeconds > 0
+                    ? `Try again in ${retrySeconds}s`
+                    : "Check order status"}
+                {!busy && retrySeconds === 0 && (
+                  <ArrowRight size={16} aria-hidden="true" />
+                )}
               </button>
             </form>
           </>

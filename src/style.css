@@ -281,6 +281,10 @@ main.shell {
   background: var(--surface-2);
 }
 
+.mode-toggle {
+  transition: none;
+}
+
 .btn-danger {
   background: var(--danger);
   color: #ffffff;
@@ -441,6 +445,10 @@ main.shell {
 
 .search-box input::placeholder {
   color: var(--muted);
+}
+
+.search-box input::-webkit-search-cancel-button {
+  display: none;
 }
 
 .clear-search {
@@ -838,6 +846,19 @@ tbody tr:last-child td {
   margin-left: 6px;
   color: var(--warning);
   vertical-align: middle;
+}
+
+.focus-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+@media (min-width: 1180px) {
+  .focus-badges {
+    flex-wrap: nowrap;
+  }
 }
 
 .panel-footer {

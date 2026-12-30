@@ -5,6 +5,7 @@ import {
   MAX_CUSTOMER_NAME_LENGTH,
   MAX_HOLD_REASON_LENGTH,
   MAX_REFERENCE_LENGTH,
+  hasDisallowedControlChar,
   isActiveHoldFromStage,
   isOrderStage,
   isPlausibleEmail,
@@ -140,11 +141,15 @@ export function validateSeedBatch(rawInput: unknown): SeedBatchResult {
       continue;
     }
     const reference = normalizeReference(record.reference);
-    if (!reference || reference.length > MAX_REFERENCE_LENGTH) {
+    if (
+      !reference ||
+      reference.length > MAX_REFERENCE_LENGTH ||
+      hasDisallowedControlChar(reference)
+    ) {
       rejected.push({
         index,
         reference: rawRef,
-        message: "Reference must be non-empty and within length limits."
+        message: "Reference must be non-empty, valid, and within length limits."
       });
       continue;
     }
@@ -162,11 +167,15 @@ export function validateSeedBatch(rawInput: unknown): SeedBatchResult {
       continue;
     }
     const customerName = record.customerName.trim();
-    if (!customerName || customerName.length > MAX_CUSTOMER_NAME_LENGTH) {
+    if (
+      !customerName ||
+      customerName.length > MAX_CUSTOMER_NAME_LENGTH ||
+      hasDisallowedControlChar(customerName)
+    ) {
       rejected.push({
         index,
         reference,
-        message: "Customer name must be non-empty and within length limits."
+        message: "Customer name must be non-empty, valid, and within length limits."
       });
       continue;
     }
@@ -261,6 +270,14 @@ export function validateSeedBatch(rawInput: unknown): SeedBatchResult {
           index,
           reference,
           message: `holdReason exceeds ${MAX_HOLD_REASON_LENGTH} characters.`
+        });
+        continue;
+      }
+      if (hasDisallowedControlChar(record.holdReason, true)) {
+        rejected.push({
+          index,
+          reference,
+          message: "holdReason cannot contain disallowed control characters."
         });
         continue;
       }
